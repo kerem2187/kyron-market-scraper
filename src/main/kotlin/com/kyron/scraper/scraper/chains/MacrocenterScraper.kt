@@ -282,7 +282,7 @@ class MacrocenterScraper(
         require(it in range) { "$name must be within $range" }
       }
 
-    private fun rethrowStop(e: Exception) {
+    private fun rethrowStop(e: Throwable) {
       if (e is MacrocenterBudgetReached || e is CancellationException) throw e
     }
 
