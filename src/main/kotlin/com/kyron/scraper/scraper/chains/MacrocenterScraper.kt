@@ -45,7 +45,7 @@ class MacrocenterScraper(
     "konserve", "kahve", "cay", "cikolata", "atistirmalik", "baharat", "bal", "recel",
   )
 
-  private fun fetchProductViaRest(
+  private suspend fun fetchProductViaRest(
     context: BrowserContext,
     url: String,
     budget: MacrocenterRunBudget,
@@ -181,7 +181,7 @@ class MacrocenterScraper(
                 try {
                   detail.waitForResponse(
                     { DETAIL_URL.matcher(it.url()).matches() },
-                    Page.WaitForSelectorOptions().setTimeout(budget.timeoutMs(15_000)),
+                    Page.WaitForResponseOptions().setTimeout(budget.timeoutMs(15_000)),
                     {
                       detail.navigate(
                         url,
