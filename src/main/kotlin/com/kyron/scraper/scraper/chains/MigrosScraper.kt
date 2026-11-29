@@ -63,10 +63,7 @@ class MigrosScraper(
     val (priority, other) = all.partition { url ->
       priorityMarkers.any { marker -> url.contains(marker, ignoreCase = true) }
     }
-    val expandedPriority = priority.flatMap { url ->
-      listOf(url) + (2..12).map { "$url?sayfa=$it" }
-    }.shuffled()
-    val ordered = expandedPriority + other.shuffled()
+        val ordered = priority.shuffled() + other.shuffled()
     val shardTotal = (System.getenv("SHARD_TOTAL")?.toIntOrNull() ?: 1).coerceAtLeast(1)
     val shardIndex = (System.getenv("SHARD_INDEX")?.toIntOrNull() ?: 0).coerceIn(0, shardTotal - 1)
     return if (shardTotal > 1) ordered.filterIndexed { i, _ -> i % shardTotal == shardIndex } else ordered
@@ -109,42 +106,39 @@ class MigrosScraper(
       val seeds = buildShardedSeeds(discovered)
       println("CATALOG_COVERAGE source=$slug categories=${discovered.size} seeds=${seeds.size} fullCatalogGuaranteed=false")
 
-      val maxPasses = (System.getenv("CATALOG_MAX_LISTING_PAGES")?.toIntOrNull() ?: 10).coerceIn(1, 50)
+ val prioritySet = seeds.filter { url -> priorityMarkers.any { url.contains(it, ignoreCase = true) } }.toSet()
       for (seed in seeds) {
-        checkTime()
-        val links = runCatching {
-          val response = page.navigate(seed, Page.NavigateOptions().setWaitUntil(WaitUntilState.DOMCONTENTLOADED))
-          val status = response?.status() ?: 0
-          check(status in 200..299) { "HTTP $status" }
-          runCatching {
-            page.waitForSelector(
-              waitSelector,
-              Page.WaitForSelectorOptions().setState(WaitForSelectorState.ATTACHED).setTimeout(20_000.0),
-            )
-          }
-          var passes = 1
-          var stable = 0
-          val found = linkedSetOf<String>()
-          while (true) {
-            found.addAll(productLinks(Jsoup.parse(page.content(), page.url())))
-            if (passes >= maxPasses || stable >= 2) break
-            val previous = page.locator(waitSelector).count()
-            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            val advanced = runCatching {
-              page.waitForFunction(
-                "arg => document.querySelectorAll(arg.selector).length > arg.count",
-                mapOf("selector" to waitSelector, "count" to previous),
-                Page.WaitForFunctionOptions().setTimeout(3_000.0),
-              )
-            }.isSuccess
-            if (advanced) stable = 0 else stable++
-            passes++
-          }
-          found.toList()
-        }.onFailure {
-          if (it is CancellationException) throw it
-          log.warn { "[$slug] seed failed $seed: ${it.message}" }
-        }.getOrDefault(emptyList())
+                val maxPageNum = if (seed in prioritySet) 12 else 4
+                var previousLinks: Set<String> = emptySet()
+                for (pageNum in 1..maxPageNum) {
+                    checkTime()
+                    val pageUrl = if (pageNum == 1) seed else "$seed?sayfa=$pageNum"
+                    val links = runCatching {
+                        val response = page.navigate(
+                            pageUrl,
+                            Page.NavigateOptions().setWaitUntil(WaitUntilState.DOMCONTENTLOADED),
+                        )
+                        val status = response?.status() ?: 0
+                        if (status !in 200..299) return@runCatching null
+                        val found = runCatching {
+                            page.waitForSelector(
+                                waitSelector,
+                                Page.WaitForSelectorOptions()
+                                    .setState(WaitForSelectorState.ATTACHED)
+                                    .setTimeout(8_000.0),
+                            )
+                        }.isSuccess
+                        if (!found) return@runCatching null
+                        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                        delay(600)
+                        productLinks(Jsoup.parse(page.content(), page.url()))
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        log.warn { "[$slug] seed failed $pageUrl: ${it.message}" }
+                    }.getOrNull()
+                    if (links.isNullOrEmpty() || links.toSet() == previousLinks) break
+                    previousLinks = links.toSet()
+
 
         for (link in links) {
           checkTime()
@@ -164,9 +158,11 @@ class MigrosScraper(
           if (product != null) {
             extracted++
             emit(product)
+                    if (extracted % 25 == 0) log.info { "[$slug] progress extracted=$extracted restHits=$restHits fallbackHits=$fallbackHits"} 
           }
           delay(400)
-        }
+       
+        } }
       }
     }
     log.info { "[$slug] completed extracted=$extracted restHits=$restHits fallbackHits=$fallbackHits" }
@@ -175,15 +171,26 @@ class MigrosScraper(
 
   private fun fetchProductViaRest(context: BrowserContext, url: String): RawProduct? {
     val productId = extractProductId(url) ?: return null
-    val apiUrl = "$base/rest/products/screens/$productId"
-    val response = context.request().get(apiUrl, RequestOptions.create().setTimeout(12_000.0))
-    val body = try {
-      if (!response.ok()) return null
-      response.text()
-    } finally {
-      response.dispose()
-    }
-    val data = MacrocenterProductParser.detail(body, url) ?: return null
+        val endpoints = listOf(
+            "$base/rest/products/screens/$productId",
+            "$base/rest/products/$productId",
+        )
+        val data = endpoints.firstNotNullOfOrNull { apiUrl ->
+            val response = context.request().get(
+                apiUrl,
+                RequestOptions.create()
+                    .setTimeout(12_000.0)
+                    .setHeader("Accept", "application/json, text/plain, */*")
+                    .setHeader("Referer", url),
+            )
+            val body = try {
+                if (!response.ok()) return@firstNotNullOfOrNull null
+                response.text()
+            } finally {
+                response.dispose()
+            }
+            MacrocenterProductParser.detail(body, url)
+        } ?: return null
     var raw = MacrocenterProductParser.product(data, url) ?: return null
     if (raw.barcode == null) {
       val images = (MacrocenterProductParser.labelImages(data) + MacrocenterProductParser.images(data))
