@@ -28,7 +28,7 @@ data class CatalogSyncPlan(
         if (current == null) { additions.add(CatalogRow.fromProduct(normalized)); continue }
         val merged = current.row.mergeUpdatedFrom(normalized)
         val fields = listOf("B" to (current.row.name to merged.name), "C" to (current.row.category to merged.category),
-          "E" to (current.row.imageUrl to merged.imageUrl))
+          "D" to (current.row.subcategory to merged.subcategory), "E" to (current.row.imageUrl to merged.imageUrl))
         val changes = fields.filter { it.second.first != it.second.second }
         changes.forEach { (col, values) -> updates.add(CatalogCellUpdate(current.rowNumber, col, values.second)) }
         if (changes.isEmpty()) unchanged++ else enriched++
