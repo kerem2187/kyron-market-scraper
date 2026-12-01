@@ -151,7 +151,8 @@ object CategoryMapper {
         }
         if (hasAny("waters", "drinking water", "kaynak suyu", "içme suyu", "doğal su", "spring water", "evian")) {
             return CanonicalCategory("Su ve Maden Suyu", "Doğal Su")
-        } if (hasAny("suyu")) return CanonicalCategory("Meyve Suları", "%100 Meyve Suyu")
+        } 
+        if (hasAny("suyu")) return CanonicalCategory("Meyve Suları", "%100 Meyve Suyu")
         if (hasAny("soda", "soft drink", "beverages", "non-alcoholic beverage", "gazoz", "fanta", "sprite", "schweppes", "tonik")) return CanonicalCategory("Gazlı İçecekler", "Gazoz")
         if (hasAny("cola", "pepsi") || hasWord("kola")) return CanonicalCategory("Gazlı İçecekler", "Kola")
 
