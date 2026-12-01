@@ -146,7 +146,7 @@ object CategoryMapper {
             return CanonicalCategory("Gazlı İçecekler", "Enerji İçecekleri")
         }
         if (hasAny("fruit nectar", "lemonade", "apple juice", "orange juice", "fruit-based beverage", "meyve suyu", "nektar", "limonata", "juice")) return CanonicalCategory("Meyve Suları", "%100 Meyve Suyu")
-        if (hasAny("mineral water", "carbonated water", "sparkling water", "maden suyu", "san pellegrino", "perrier")))  {
+        if (hasAny("mineral water", "carbonated water", "sparkling water", "maden suyu", "san pellegrino", "perrier"))  {
             return CanonicalCategory("Su ve Maden Suyu", "Maden Suyu")
         }
         if (hasAny("waters", "drinking water", "kaynak suyu", "içme suyu", "doğal su", "spring water", "evian")) {
