@@ -38,7 +38,7 @@ object CategoryMapper {
 
         // Bebek Ürünleri (devam sütü -> süt çakışmasını önlemek için önce)
         if (hasAny("bebek bezi", "prima", "sleepy", "molfix")) return CanonicalCategory("Bebek Ürünleri", "Bebek Bezi")
-        if (hasAny("bebek maması", "devam sütü", "kavanoz mama", "kaşık maması", "aptamil", "hero baby", "hipp")) {
+        if (hasAny("baby food", "infant formula", "bebek maması", "devam sütü", "kavanoz mama", "kaşık maması", "aptamil", "hero baby", "hipp")) {
             return CanonicalCategory("Bebek Ürünleri", "Bebek Maması")
         }
         if (hasAny("ıslak mendil")) return CanonicalCategory("Bebek Ürünleri", "Islak Mendil")
@@ -61,14 +61,14 @@ object CategoryMapper {
         if (hasAny("streç film")) return CanonicalCategory("Ev Gereçleri", "Streç Film")
 
         // Kişisel Bakım
-        if (hasAny("şampuan", "saç kremi", "saç bakım", "shampoo")) return CanonicalCategory("Kişisel Bakım", "Şampuan")
-        if (hasAny("sabun", "duş jeli", "soap")) return CanonicalCategory("Kişisel Bakım", "Sabun")
-        if (hasAny("diş macunu", "diş fırçası", "ağız bakım", "colgate", "oral-b", "sensodyne")) {
+        if (hasAny("hair care", "hair conditioner", "şampuan", "saç kremi", "saç bakım", "shampoo")) return CanonicalCategory("Kişisel Bakım", "Şampuan")
+        if (hasAny("cleanser", "body milk", "shower gel", "hand wash", "sabun", "duş jeli", "soap")) return CanonicalCategory("Kişisel Bakım", "Sabun")
+        if (hasAny("toothpaste", "mouthwash", "toothbrush", "diş macunu", "diş fırçası", "ağız bakım", "colgate", "oral-b", "sensodyne")) {
             return CanonicalCategory("Kişisel Bakım", "Diş Macunu")
         }
 
         // Bitkisel İçecekler & Sütlü Tatlı & Dondurma (süt/krema/tatlı çakışmalarından önce)
-        if (hasAny("badem sütü", "yulaf sütü", "soya sütü", "hindistan cevizi sütü", "fomilk", "alpro", "oatly")) {
+        if (hasAny("oat-based", "almond-based", "soy-based", "plant-based milk", "coconut drink", "badem sütü", "yulaf sütü", "soya sütü", "hindistan cevizi sütü", "fomilk", "alpro", "oatly")) {
             return CanonicalCategory("Bitkisel İçecekler", "Süt Alternatifleri")
         }
         if (hasAny("dondurma", "ice cream", "magnum", "cornetto", "algida")) {
@@ -84,7 +84,7 @@ object CategoryMapper {
         }
         if (hasAny("yoğurt", "yogurt")) return CanonicalCategory("Süt Ürünleri", "Yoğurt")
         if (hasAny("tereyağ", "sade yağ", "butter")) return CanonicalCategory("Süt Ürünleri", "Tereyağı")
-        if (hasAny("krema", "kaymak", "cream")) return CanonicalCategory("Süt Ürünleri", "Krema")
+        if (hasAny("krema", "kaymak", "cream") && !hasAny("facial cream")) return CanonicalCategory("Süt Ürünleri", "Krema")
         if (hasAny("ayran")) return CanonicalCategory("Süt Ürünleri", "Ayran")
         if (hasAny("kefir")) return CanonicalCategory("Süt ve Sütlü İçecekler", "Kefir")
         if (hasAny("margarin")) return CanonicalCategory("Yağlar", "Margarin")
@@ -92,7 +92,7 @@ object CategoryMapper {
         if (hasAny("yumurta", "egg")) return CanonicalCategory("Yumurta", "Sofralık Yumurta")
 
         // Kişisel Bakım - Deodorant/Krem (krema/saç kremi kontrolünden sonra)
-        if (hasAny("deodorant", "parfüm", "tıraş", "güneş kremi", "pamuk", "kulak çubuğu") || hasWord("krem", "ped")) {
+        if (hasAny("nail polish", "cosmetic", "lip balm", "sunscreen", "facial cream", "anti-perspirant", "hygiene", "mask", "beauty", "deodorant", "parfüm", "tıraş", "güneş kremi", "pamuk", "kulak çubuğu") || hasWord("krem", "ped")) {
             return CanonicalCategory("Kişisel Bakım", "Deodorant")
         }
 
@@ -114,7 +114,7 @@ object CategoryMapper {
         }
 
         // Fırın - Ekmek (tavuk baget çakışmasından önce "baget ekmek")
-        if (hasAny("baget ekmek", "tost ekmeği", "ekmek", "lavaş")) {
+        if (hasAny("bread", "baguette", "toast", "flatbread", "baget ekmek", "tost ekmeği", "ekmek", "lavaş")) {
             return CanonicalCategory("Fırın Ürünleri", "Ekmek")
         }
 
@@ -140,19 +140,19 @@ object CategoryMapper {
 
         // İçecekler (çay/kahve/meyve/su çakışmalarından önce)
         if (hasAny("kombucha")) return CanonicalCategory("Alkolsüz Özel İçecekler", "Kombucha")
-        if (hasAny("soğuk çay", "ice tea", "fuse tea")) return CanonicalCategory("Çay ve Kahve İçecekleri", "Soğuk Çay")
+        if (hasAny("iced tea", "soğuk çay", "ice tea", "fuse tea")) return CanonicalCategory("Çay ve Kahve İçecekleri", "Soğuk Çay")
         if (hasAny("soğuk kahve", "frappuccino", "xpress")) return CanonicalCategory("Çay ve Kahve İçecekleri", "Soğuk Kahve")
         if (hasAny("enerji içeceği", "energy drink", "monster", "red bull")) {
             return CanonicalCategory("Gazlı İçecekler", "Enerji İçecekleri")
         }
-        if (hasAny("meyve suyu", "nektar", "limonata", "juice")) return CanonicalCategory("Meyve Suları", "%100 Meyve Suyu")
-        if (hasAny("maden suyu", "san pellegrino", "perrier") || hasWord("soda")) {
+        if (hasAny("fruit nectar", "lemonade", "apple juice", "orange juice", "fruit-based beverage", "meyve suyu", "nektar", "limonata", "juice")) return CanonicalCategory("Meyve Suları", "%100 Meyve Suyu")
+        if (hasAny("mineral water", "carbonated water", "sparkling water", "maden suyu", "san pellegrino", "perrier")  {
             return CanonicalCategory("Su ve Maden Suyu", "Maden Suyu")
         }
-        if (hasAny("kaynak suyu", "içme suyu", "doğal su", "spring water", "evian")) {
+        if (hasAny("waters", "drinking water", "kaynak suyu", "içme suyu", "doğal su", "spring water", "evian")) {
             return CanonicalCategory("Su ve Maden Suyu", "Doğal Su")
-        }
-        if (hasAny("gazoz", "fanta", "sprite", "schweppes", "tonik")) return CanonicalCategory("Gazlı İçecekler", "Gazoz")
+        } if (hasAny("suyu")) return CanonicalCategory("Meyve Suları", "%100 Meyve Suyu")
+        if (hasAny("soda", "soft drink", "beverages", "non-alcoholic beverage", "gazoz", "fanta", "sprite", "schweppes", "tonik")) return CanonicalCategory("Gazlı İçecekler", "Gazoz")
         if (hasAny("cola", "pepsi") || hasWord("kola")) return CanonicalCategory("Gazlı İçecekler", "Kola")
 
         // Süt (devam sütü ve bitkisel sütlerden sonra)
@@ -169,17 +169,17 @@ object CategoryMapper {
         if (hasAny("bisküvi", "gofret", "kraker", "galeta", "grissini", "kurabiye", "wafer", "biscuit", "cookie")) {
             return CanonicalCategory("Kuru Gıda", "Bisküvi ve Gofret")
         }
-        if (hasAny("cips", "patates cipsi", "mısır çerezi", "patlağı", "crisp", "chip")) {
+        if (hasAny("cracker", "pretzel", "popcorn", "snack", "cips", "patates cipsi", "mısır çerezi", "patlağı", "crisp", "chip")) {
             return CanonicalCategory("Kuru Gıda", "Cips ve Kraker")
         }
-        if (hasAny("sakız", "şekerleme", "haribo", "jelibon", "candy")) {
+        if (hasAny("confectioner", "bonbon", "candies", "gummi", "chewing-gum", "marshmallow", "sakız", "şekerleme", "haribo", "jelibon", "candy")) {
             return CanonicalCategory("Kuru Gıda", "Şekerleme ve Sakız")
         }
         if (hasAny("toz şeker", "küp şeker", "esmer şeker")) return CanonicalCategory("Kuru Gıda", "Şeker")
-        if (hasAny("çay", "kahve", "espresso", "filtre kahve", "türk kahvesi", "nescafe", "coffee") || hasWord("tea")) {
+        if (hasAny("iced coffee", "latte", "cappuccino", "nescafé", "çay", "kahve", "espresso", "filtre kahve", "türk kahvesi", "nescafe", "coffee") || hasWord("tea")) {
             return CanonicalCategory("Kuru Gıda", "Çay, Kahve & İçecek Tozu")
         }
-        if (hasAny("sos", "ketçap", "mayonez", "hardal", "salça", "sirke", "nar ekşisi", "soya sosu", "pesto", "mustard", "ketchup", "sauce")) {
+        if (hasAny("mayonnaise", "mayonnaises", "salad dressing", "dressings", "vinegar", "syrup", "şurup", "sos", "ketçap", "mayonez", "hardal", "salça", "sirke", "nar ekşisi", "soya sosu", "pesto", "mustard", "ketchup", "sauce")) {
             return CanonicalCategory("Kuru Gıda", "Soslar")
         }
         if (hasAny("makarna", "spagetti", "erişte", "noodle", "şehriye")) {
@@ -201,10 +201,10 @@ object CategoryMapper {
         if (hasWord("un") || hasAny("maya", "kabartma", "vanilin", "nişasta", "irmik")) {
             return CanonicalCategory("Kuru Gıda", "Un ve Fırın Malzemeleri")
         }
-        if (hasAny("baharat", "karabiber", "kimyon", "kekik", "pul biber", "çeşni", "bulyon") || hasWord("tuz")) {
+        if (hasAny("bouillon", "seasoning", "spice", "herb", "baharat", "karabiber", "kimyon", "kekik", "pul biber", "çeşni", "bulyon") || hasWord("tuz")) {
             return CanonicalCategory("Kuru Gıda", "Baharat ve Çeşni")
         }
-        if (hasAny("reçel", "pekmez", "tahin", "granola", "yulaf", "müsli", "gevrek", "zeytin") || hasWord("bal")) {
+        if (hasAny("breakfast cereal", "corn flakes", "cereals and their products", "muesli", "cocoa and hazelnuts", "hazelnut spread", "peanut butter", "jam", "honey", "balı", "reçel", "pekmez", "tahin", "granola", "yulaf", "müsli", "gevrek", "zeytin") || hasWord("bal")) {
             return CanonicalCategory("Kuru Gıda", "Kahvaltılık Kuru Ürünler")
         }
         if (hasAny("kuruyemiş", "fındık", "badem", "ceviz", "fıstık", "çekirdek", "kuru kayısı", "kuş üzümü", "kuru meyve")) {
@@ -212,7 +212,7 @@ object CategoryMapper {
         }
         if (hasAny("çorba", "tarhana", "soup")) return CanonicalCategory("Kuru Gıda", "Hazır Çorba")
         if (hasAny("kurutulmuş")) return CanonicalCategory("Kuru Gıda", "Kurutulmuş Sebze")
-        if (hasAny("konserve", "turşu", "közlenmiş", "garnitür", "salamura")) {
+        if (hasAny("canned", "pickles", "olives", "konserve", "turşu", "közlenmiş", "garnitür", "salamura")) {
             return CanonicalCategory("Kuru Gıda", "Konserve & Hazır Yemek")
         }
 
