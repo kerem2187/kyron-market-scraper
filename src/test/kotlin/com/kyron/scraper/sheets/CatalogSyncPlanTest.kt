@@ -15,7 +15,7 @@ class CatalogSyncPlanTest {
         assertTrue(plan.additions.isEmpty())
     }
     @Test fun doesNotDowngradeRicherExistingTitleWithLowQualityOffName() {
-        val row = IndexedCatalogRow(17, CatalogRow("8691381000486", "Pınar Süt 1 L", "Category", "Sub", ""))
+        val row = IndexedCatalogRow(17, CatalogRow("8691381000486", "Pınar Süt 1 L", "Süt ve Sütlü İçecekler", "Süt", ""))
         val plan = CatalogSyncPlan.build(listOf(product(name = "Süt")), listOf(row))
         assertEquals(listOf(CatalogCellUpdate(17,"E","https://example.test/image.jpg")), plan.updates)
     }
