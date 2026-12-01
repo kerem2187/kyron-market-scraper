@@ -34,10 +34,12 @@ data class CatalogRow(
         val incomingCat = product.category?.trim().orEmpty()
         val keepIncomingCategory = incomingCat.isNotBlank() &&
             (category.isBlank() || isOfficialSource || !isOfficialStoreImage(imageUrl))
+        val canonical = CategoryMapper.resolve(product.category, product.name)
 
         return copy(
             name = if (keepIncomingName) incomingName else name,
-            category = if (keepIncomingCategory) incomingCat else category,
+            category = canonical?.category ?: if (keepIncomingCategory) incomingCat else category,
+            subcategory = canonical?.subcategory ?: subcategory,
             imageUrl = if (keepIncomingImage) incomingImg else imageUrl,
         )
     }
@@ -54,12 +56,13 @@ data class CatalogRow(
             URI(url.trim()).host?.lowercase() in officialImageHosts
         }.getOrDefault(false)
 
-        fun fromProduct(product: Product): CatalogRow = CatalogRow(
+        fun fromProduct(product: Product): CatalogRow = CategoryMapper.resolve(product.category, product.name).let { canonical -> CatalogRow(
             barcode = product.barcode,
             name = product.name,
-            category = product.category.orEmpty(),
+            category = canonical?.category ?: product.category.orEmpty(),
+            subcategory = canonical?.subcategory ?: "",
             imageUrl = product.imageUrl.orEmpty(),
-        )
+        ) }
     }
 }
 
