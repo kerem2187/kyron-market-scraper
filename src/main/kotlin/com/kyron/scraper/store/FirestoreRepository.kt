@@ -68,7 +68,7 @@ class FirestoreRepository(private val db: Firestore) {
                 tx.set(canonicalRef, canonicalData + mapOf(
                     "contentHash" to canonicalHash,
                     "updatedAt" to product.updatedAt,
-                ))
+                ), SetOptions.merge())
                 writes++
             }
             UpsertResult(outcome, writes)
