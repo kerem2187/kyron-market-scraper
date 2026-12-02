@@ -1,0 +1,54 @@
+name: Translate Master Catalog (TR)
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_docs:
+        description: "Maksimum belge sayısı (0 = tüm çevrilmemiş ürünler)"
+        required: false
+        default: "500"
+      batch_size:
+        description: "Tek paketteki ürün sayısı"
+        required: false
+        default: "40"
+      overwrite_original:
+        description: "Orijinal name/category alanlarını da Türkçe ile güncelle"
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+      dry_run:
+        description: "Firestore'a yazmadan deneme koşusu yap"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  translate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir google-cloud-firestore requests deep-translator
+
+      - name: Translate master_catalog to Turkish
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || 'ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429' }}
+          FIRESTORE_COLLECTION: master_catalog
+          MAX_DOCS: ${{ inputs.max_docs }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          OVERWRITE_ORIGINAL: ${{ inputs.overwrite_original }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python scripts/translate_master_catalog.py
