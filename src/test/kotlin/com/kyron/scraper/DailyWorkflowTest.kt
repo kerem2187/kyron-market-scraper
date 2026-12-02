@@ -18,4 +18,12 @@ class DailyWorkflowTest {
         assertFalse(yml.contains("macropicks"));assertTrue(yml.contains("cron: \"0 0 * * *\""))
         assertTrue(yml.contains("MACROCENTER_MAX_LISTING_PAGES: \"10\""))
     }
+    @Test fun workflowsTargetMarketManagerMasterCatalog() {
+        for (p in listOf(".github/workflows/scrape.yml", ".github/workflows/sheets-sync.yml")) {
+            val yml = read(p)
+            assertTrue(yml.contains("FIRESTORE_COLLECTION: master_catalog"), "$p must use master_catalog")
+            assertFalse(yml.contains("FIRESTORE_COLLECTION: products"), "$p must not use legacy products")
+            assertTrue(yml.contains("ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429"), "$p must target Market Manager DB")
+        }
+    }
 }

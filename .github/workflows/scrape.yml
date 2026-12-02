@@ -41,9 +41,9 @@ concurrency:
 
 env:
   GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-  FIRESTORE_COLLECTION: products
+  FIRESTORE_COLLECTION: master_catalog
   FIRESTORE_OBSERVATIONS_COLLECTION: product_observations
-  FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || '(default)' }}
+  FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || 'ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429' }}
   SHEETS_SYNC_ENABLED: "false"
   SHEETS_SPREADSHEET_ID: "1Qn-JgB-W6b8QV2_sy_dN4wKgQM4qlQCULLrf-LiqORQ"
   SHEETS_CATALOG_TAB: "KATALOG"

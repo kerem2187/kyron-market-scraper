@@ -3,8 +3,8 @@ package com.kyron.scraper.config
 /** Central runtime configuration read from environment variables. */
 object Config {
     val projectId: String get() = env("GCP_PROJECT_ID")
-    val databaseId: String get() = envOr("FIRESTORE_DATABASE", "(default)")
-    val firestoreCollection: String get() = envOr("FIRESTORE_COLLECTION", "products")
+    val databaseId: String get() = envOr("FIRESTORE_DATABASE", "ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429")
+    val firestoreCollection: String get() = envOr("FIRESTORE_COLLECTION", "master_catalog")
     val observationsCollection: String get() = envOr("FIRESTORE_OBSERVATIONS_COLLECTION", "product_observations")
 
     val requestDelayMs: Long get() = positiveLong("REQUEST_DELAY_MS", 1_000)
