@@ -1,19 +1,12 @@
-import json
-import os
-import sys
-import time
+import json, os, sys, time
 from datetime import datetime, timezone
-from typing import Any, Dict, List
-
+from typing import Any, Dict, List, Optional
 import requests
 from google.cloud import firestore
 from google.oauth2 import service_account
 
 PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "").strip()
-DATABASE_ID = os.environ.get(
-    "FIRESTORE_DATABASE",
-    "ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429",
-).strip()
+DATABASE_ID = os.environ.get("FIRESTORE_DATABASE", "ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429").strip()
 COLLECTION = os.environ.get("FIRESTORE_COLLECTION", "master_catalog").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
@@ -21,260 +14,190 @@ BATCH_SIZE = int(os.environ.get("BATCH_SIZE", "40"))
 MAX_DOCS = int(os.environ.get("MAX_DOCS", "0"))
 DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
 OVERWRITE_ORIGINAL = os.environ.get("OVERWRITE_ORIGINAL", "false").lower() == "true"
-MAX_CONSECUTIVE_ERRORS = 5
+RESET_CURSOR = os.environ.get("RESET_CURSOR", "false").lower() == "true"
+PAGE_LIMIT, MAX_CONSECUTIVE_ERRORS = 200, 5
+TR_NATIVE = {"migros", "macrocenter", "sok", "marketfiyati", "a101", "carrefoursa", "filemarket", "hakmar"}
+CACHE: Dict[str, str] = {}
 
-TR_NATIVE_SOURCES = {
-    "migros", "macrocenter", "sok", "marketfiyati",
-    "a101", "carrefoursa", "filemarket", "hakmar",
-}
-TEXT_CACHE: Dict[str, str] = {}
+def log(m: str) -> None:
+    print(m, flush=True)
 
-
-def log(msg: str) -> None:
-    print(msg, flush=True)
-
-
-def build_firestore_client() -> firestore.Client:
-    sa_json = os.environ.get("GCP_SA_KEY", "").strip()
-    if sa_json:
-        info = json.loads(sa_json)
+def build_db() -> firestore.Client:
+    sa = os.environ.get("GCP_SA_KEY", "").strip()
+    if sa:
+        info = json.loads(sa)
         creds = service_account.Credentials.from_service_account_info(info)
-        return firestore.Client(
-            project=PROJECT_ID or info.get("project_id"),
-            database=DATABASE_ID,
-            credentials=creds,
-        )
+        return firestore.Client(project=PROJECT_ID or info.get("project_id"), database=DATABASE_ID, credentials=creds)
     return firestore.Client(project=PROJECT_ID or None, database=DATABASE_ID)
 
+def load_cursor(db: firestore.Client) -> Optional[str]:
+    if RESET_CURSOR:
+        return None
+    snap = db.collection("_meta").document("translation_cursor").get()
+    return (str((snap.to_dict() or {}).get("lastDocId") or "").strip() or None) if snap.exists else None
 
-def translate_batch_gemini(items: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
-    )
-    prompt = (
-        "You are a Turkish grocery catalog translator. Translate each item's `name` and `category` "
-        "into natural Turkish grocery terminology. Preserve brand names, weights, and units. "
-        "If already natural Turkish or empty, return unchanged. "
-        "Return ONLY a JSON array of objects with keys: id, name_tr, category_tr.\n\n"
-        f"Input:\n{json.dumps(items, ensure_ascii=False)}"
-    )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
-    }
-    for attempt in range(1, 5):
-        resp = requests.post(url, json=payload, timeout=90)
-        if resp.status_code == 200:
-            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(raw_text)
-            return {
-                str(row["id"]): {
-                    "name_tr": (row.get("name_tr") or "").strip(),
-                    "category_tr": (row.get("category_tr") or "").strip(),
-                }
-                for row in parsed
-                if "id" in row
-            }
-        if resp.status_code in (429, 500, 502, 503, 504):
-            time.sleep(2**attempt)
+def save_cursor(db: firestore.Client, last_id: str) -> None:
+    if not DRY_RUN:
+        db.collection("_meta").document("translation_cursor").set(
+            {"lastDocId": last_id, "updatedAt": datetime.now(timezone.utc).isoformat()}, merge=True
+        )
+
+def translate_gemini(items: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    prompt = "Translate each grocery item's name and category into natural Turkish. Preserve brands/units. Keep Turkish or empty unchanged. Return ONLY JSON array [{id, name_tr, category_tr}].\n" + json.dumps(items, ensure_ascii=False)
+    body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}
+    for a in range(1, 5):
+        r = requests.post(url, json=body, timeout=90)
+        if r.status_code == 200:
+            rows = json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+            return {str(x["id"]): {"name_tr": (x.get("name_tr") or "").strip(), "category_tr": (x.get("category_tr") or "").strip()} for x in rows if "id" in x}
+        if r.status_code in (429, 500, 502, 503, 504):
+            time.sleep(2**a)
             continue
-        raise RuntimeError(f"Gemini API error ({resp.status_code}): {resp.text[:300]}")
-    raise RuntimeError("Gemini API max retries exceeded.")
+        raise RuntimeError(f"Gemini {r.status_code}: {r.text[:200]}")
+    raise RuntimeError("Gemini max retries")
 
-
-def _translate_chunk_google(texts: List[str]) -> List[str]:
+def _google_chunk(texts: List[str]) -> List[str]:
     from deep_translator import GoogleTranslator
-
-    translator = GoogleTranslator(source="auto", target="tr")
-    sep = "\n"
+    tr = GoogleTranslator(source="auto", target="tr")
     cleaned = [t.replace("\n", " ").strip() for t in texts]
-    joined = sep.join(cleaned)
-    for attempt in range(1, 5):
+    for a in range(1, 5):
         try:
             time.sleep(0.45)
-            out = translator.translate(joined)
-            lines = (out or "").split("\n")
+            lines = (tr.translate("\n".join(cleaned)) or "").split("\n")
             if len(lines) == len(cleaned):
                 return [l.strip() for l in lines]
-            # Fallback to single-item calls with pacing if line count mismatched
-            res: List[str] = []
-            for t in cleaned:
-                time.sleep(0.35)
-                res.append((translator.translate(t) or t).strip())
-            return res
-        except Exception as exc:
-            wait = 2**attempt
-            log(f"[WARN] Google translate retry {attempt} ({wait}s): {exc}")
-            time.sleep(wait)
-    raise RuntimeError("GoogleTranslator max retries exceeded.")
+            return [(time.sleep(0.35) or (tr.translate(t) or t).strip()) for t in cleaned]
+        except Exception as e:
+            log(f"[WARN] Google retry {a}: {e}")
+            time.sleep(2**a)
+    raise RuntimeError("GoogleTranslator max retries")
 
-
-def translate_strings_cached(unique_texts: List[str]) -> None:
-    missing = [t for t in unique_texts if t and t not in TEXT_CACHE]
-    if not missing:
-        return
-    chunk: List[str] = []
-    chunk_len = 0
-    for text in missing:
-        if chunk and (chunk_len + len(text) + 1 > 3200 or len(chunk) >= 35):
-            translated = _translate_chunk_google(chunk)
-            for src, dst in zip(chunk, translated):
-                TEXT_CACHE[src] = dst or src
-            chunk, chunk_len = [], 0
-        chunk.append(text)
-        chunk_len += len(text) + 1
+def translate_fallback(items: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
+    missing = [t for t in dict.fromkeys(v for i in items for v in (i["name"], i["category"]) if v) if t not in CACHE]
+    chunk, clen = [], 0
+    for t in missing:
+        if chunk and (clen + len(t) + 1 > 3200 or len(chunk) >= 35):
+            for s, d in zip(chunk, _google_chunk(chunk)):
+                CACHE[s] = d or s
+            chunk, clen = [], 0
+        chunk.append(t)
+        clen += len(t) + 1
     if chunk:
-        translated = _translate_chunk_google(chunk)
-        for src, dst in zip(chunk, translated):
-            TEXT_CACHE[src] = dst or src
+        for s, d in zip(chunk, _google_chunk(chunk)):
+            CACHE[s] = d or s
+    return {i["id"]: {"name_tr": CACHE.get(i["name"], i["name"]), "category_tr": CACHE.get(i["category"], i["category"])} for i in items}
 
-
-def translate_batch_fallback(items: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
-    unique_texts = list(dict.fromkeys(
-        t for item in items for t in (item["name"], item["category"]) if t
-    ))
-    translate_strings_cached(unique_texts)
-    return {
-        item["id"]: {
-            "name_tr": TEXT_CACHE.get(item["name"], item["name"]),
-            "category_tr": TEXT_CACHE.get(item["category"], item["category"]),
-        }
-        for item in items
-    }
-
-
-def translate_batch(items: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
-    if GEMINI_API_KEY:
-        return translate_batch_gemini(items)
-    return translate_batch_fallback(items)
-
-
-def commit_updates(
-    db: firestore.Client,
-    docs: List[firestore.DocumentSnapshot],
-    translated: Dict[str, Dict[str, str]],
-) -> int:
-    now_iso = datetime.now(timezone.utc).isoformat()
-    batch = db.batch()
-    updated = 0
+def commit_docs(db: firestore.Client, docs: List[firestore.DocumentSnapshot], tr: Dict[str, Dict[str, str]]) -> int:
+    now_iso, batch, n = datetime.now(timezone.utc).isoformat(), db.batch(), 0
     for doc in docs:
-        res = translated.get(doc.id)
+        res = tr.get(doc.id)
         if not res:
             continue
         cur: Dict[str, Any] = doc.to_dict() or {}
-        fields: Dict[str, Any] = {
-            "name_tr": res["name_tr"] or cur.get("name", ""),
-            "category_tr": res["category_tr"] or cur.get("category", ""),
-            "trTranslated": True,
-            "trTranslatedAt": now_iso,
-        }
+        f: Dict[str, Any] = {"name_tr": res["name_tr"] or cur.get("name", ""), "category_tr": res["category_tr"] or cur.get("category", ""), "trTranslated": True, "trTranslatedAt": now_iso}
         if OVERWRITE_ORIGINAL:
-            if cur.get("name") and "name_original" not in cur:
-                fields["name_original"] = cur["name"]
-            if cur.get("category") and "category_original" not in cur:
-                fields["category_original"] = cur["category"]
-            if res["name_tr"]:
-                fields["name"] = res["name_tr"]
-            if res["category_tr"]:
-                fields["category"] = res["category_tr"]
+            if cur.get("name") and "name_original" not in cur: f["name_original"] = cur["name"]
+            if cur.get("category") and "category_original" not in cur: f["category_original"] = cur["category"]
+            if res["name_tr"]: f["name"] = res["name_tr"]
+            if res["category_tr"]: f["category"] = res["category_tr"]
         if not DRY_RUN:
-            batch.set(doc.reference, fields, merge=True)
-        updated += 1
-    if not DRY_RUN and updated > 0:
+            batch.set(doc.reference, f, merge=True)
+        n += 1
+    if not DRY_RUN and n > 0:
         batch.commit()
-    return updated
+    return n
 
+def commit_native(db: firestore.Client, docs: List[firestore.DocumentSnapshot]) -> int:
+    if not docs:
+        return 0
+    now_iso, batch = datetime.now(timezone.utc).isoformat(), db.batch()
+    for doc in docs:
+        cur: Dict[str, Any] = doc.to_dict() or {}
+        if not DRY_RUN:
+            batch.set(doc.reference, {"name_tr": str(cur.get("name") or "").strip(), "category_tr": str(cur.get("category") or "").strip(), "trTranslated": True, "trTranslatedAt": now_iso}, merge=True)
+    if not DRY_RUN:
+        batch.commit()
+    return len(docs)
+
+def run_batch(db: firestore.Client, pending: List[firestore.DocumentSnapshot]) -> int:
+    payload = [{"id": d.id, "name": str((d.to_dict() or {}).get("name") or "").strip(), "category": str((d.to_dict() or {}).get("category") or "").strip()} for d in pending]
+    res = translate_gemini(payload) if GEMINI_API_KEY else translate_fallback(payload)
+    return commit_docs(db, pending, res)
 
 def main() -> None:
+    db = build_db()
+    last_id = load_cursor(db) or ""
     mode = f"gemini:{GEMINI_MODEL}" if GEMINI_API_KEY else "deep-translator:google-batched"
-    log(
-        f"[INFO] Starting: project={PROJECT_ID} db={DATABASE_ID} col={COLLECTION} "
-        f"mode={mode} batch={BATCH_SIZE} max_docs={MAX_DOCS or 'ALL'} "
-        f"overwrite={OVERWRITE_ORIGINAL} dry_run={DRY_RUN}"
-    )
-    db = build_firestore_client()
-    pending: List[firestore.DocumentSnapshot] = []
-    skipped = processed = total_updated = total_errors = consecutive_errors = 0
+    log(f"[INFO] Start: db={DATABASE_ID} col={COLLECTION} mode={mode} max_docs={MAX_DOCS or 'ALL'} cursor={last_id or 'START'} dry_run={DRY_RUN}")
+    col_ref = db.collection(COLLECTION)
+    skipped = reads = updated = errors = consec = 0
+    reached_end = False
 
-    for doc in db.collection(COLLECTION).stream():
-        data = doc.to_dict() or {}
-        if data.get("trTranslated") is True:
-            skipped += 1
-            continue
-        name = str(data.get("name") or "").strip()
-        category = str(data.get("category") or "").strip()
-        if not name and not category:
-            skipped += 1
-            continue
-
-        # Yerli market kaynaklı ürünler zaten Türkçe; doğrudan işaretle
-        source = str(data.get("source") or "").strip().lower()
-        if source in TR_NATIVE_SOURCES:
-            if not DRY_RUN:
-                doc.reference.set({
-                    "name_tr": name,
-                    "category_tr": category,
-                    "trTranslated": True,
-                    "trTranslatedAt": datetime.now(timezone.utc).isoformat(),
-                }, merge=True)
-            total_updated += 1
-            processed += 1
-            if MAX_DOCS > 0 and processed >= MAX_DOCS:
-                break
-            continue
-
-        pending.append(doc)
-        processed += 1
-
-        if len(pending) >= BATCH_SIZE or (MAX_DOCS > 0 and processed >= MAX_DOCS):
-            payload = [
-                {
-                    "id": d.id,
-                    "name": str((d.to_dict() or {}).get("name") or "").strip(),
-                    "category": str((d.to_dict() or {}).get("category") or "").strip(),
-                }
-                for d in pending
-            ]
-            try:
-                translated = translate_batch(payload)
-                count = commit_updates(db, pending, translated)
-                total_updated += count
-                consecutive_errors = 0
-                log(f"[INFO] Batch processed: +{count} (total_updated={total_updated}, cache={len(TEXT_CACHE)})")
-            except Exception as exc:
-                total_errors += len(pending)
-                consecutive_errors += 1
-                log(f"[ERROR] Batch failed ({len(pending)} docs): {exc}")
-                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                    log("[ERROR] Stopping early due to consecutive batch failures.")
+    while True:
+        rem = (MAX_DOCS - reads) if MAX_DOCS > 0 else PAGE_LIMIT
+        if MAX_DOCS > 0 and rem <= 0:
+            break
+        fetch_n = min(PAGE_LIMIT, rem) if MAX_DOCS > 0 else PAGE_LIMIT
+        q = col_ref.order_by("__name__").limit(fetch_n)
+        if last_id:
+            q = q.start_after(col_ref.document(last_id))
+        page = list(q.stream())
+        if not page:
+            reached_end = True
+            break
+        reads += len(page)
+        native_docs, pending = [], []
+        for doc in page:
+            last_id = doc.id
+            data = doc.to_dict() or {}
+            if data.get("trTranslated") is True:
+                skipped += 1
+                continue
+            name, cat = str(data.get("name") or "").strip(), str(data.get("category") or "").strip()
+            if not name and not cat:
+                skipped += 1
+                continue
+            if str(data.get("source") or "").strip().lower() in TR_NATIVE:
+                native_docs.append(doc)
+                if len(native_docs) >= 350:
+                    updated += commit_native(db, native_docs)
+                    native_docs = []
+                continue
+            pending.append(doc)
+            if len(pending) >= BATCH_SIZE:
+                try:
+                    updated += run_batch(db, pending)
+                    consec = 0
+                except Exception as e:
+                    errors += len(pending)
+                    consec += 1
+                    log(f"[ERROR] Batch ({len(pending)}): {e}")
+                pending = []
+                if consec >= MAX_CONSECUTIVE_ERRORS:
                     break
-            pending = []
-            if MAX_DOCS > 0 and processed >= MAX_DOCS:
-                break
+        if native_docs:
+            updated += commit_native(db, native_docs)
+        if pending and consec < MAX_CONSECUTIVE_ERRORS:
+            try:
+                updated += run_batch(db, pending)
+                consec = 0
+            except Exception as e:
+                errors += len(pending)
+                consec += 1
+                log(f"[ERROR] Tail ({len(pending)}): {e}")
+        save_cursor(db, last_id)
+        log(f"[INFO] Page: reads={reads} updated={updated} skipped={skipped} cursor={last_id}")
+        if consec >= MAX_CONSECUTIVE_ERRORS or len(page) < fetch_n:
+            reached_end = len(page) < fetch_n
+            break
 
-    if pending and consecutive_errors < MAX_CONSECUTIVE_ERRORS:
-        payload = [
-            {
-                "id": d.id,
-                "name": str((d.to_dict() or {}).get("name") or "").strip(),
-                "category": str((d.to_dict() or {}).get("category") or "").strip(),
-            }
-            for d in pending
-        ]
-        try:
-            translated = translate_batch(payload)
-            count = commit_updates(db, pending, translated)
-            total_updated += count
-            log(f"[INFO] Final batch processed: +{count} (total_updated={total_updated})")
-        except Exception as exc:
-            total_errors += len(pending)
-            log(f"[ERROR] Final batch failed ({len(pending)} docs): {exc}")
-
-    log(f"[DONE] updated={total_updated} skipped={skipped} errors={total_errors} dry_run={DRY_RUN}")
-    if total_errors > 0:
+    if reached_end and consec == 0:
+        save_cursor(db, "")
+        log("[INFO] Full pass complete; cursor reset.")
+    log(f"[DONE] reads={reads} updated={updated} skipped={skipped} errors={errors} dry_run={DRY_RUN}")
+    if errors > 0:
         sys.exit(1)
-
 
 if __name__ == "__main__":
     main()
