@@ -141,7 +141,7 @@ def main() -> None:
         fetch_n = min(PAGE_LIMIT, rem) if MAX_DOCS > 0 else PAGE_LIMIT
         q = col_ref.order_by("__name__").limit(fetch_n)
         if last_id:
-            q = q.start_after(col_ref.document(last_id))
+            q = q.start_after((col_ref.document(last_id),))
         page = list(q.stream())
         if not page:
             reached_end = True
