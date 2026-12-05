@@ -9,7 +9,7 @@ PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "").strip()
 DATABASE_ID = os.environ.get("FIRESTORE_DATABASE", "ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429").strip()
 COLLECTION = os.environ.get("FIRESTORE_COLLECTION", "master_catalog").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 BATCH_SIZE = int(os.environ.get("BATCH_SIZE", "40"))
 MAX_DOCS = int(os.environ.get("MAX_DOCS", "0"))
 DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
