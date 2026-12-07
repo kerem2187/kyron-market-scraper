@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import requests
 from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 from google.oauth2 import service_account
 
 PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "").strip()
@@ -16,6 +17,7 @@ DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
 OVERWRITE_ORIGINAL = os.environ.get("OVERWRITE_ORIGINAL", "false").lower() == "true"
 RESET_CURSOR = os.environ.get("RESET_CURSOR", "false").lower() == "true"
 RECHECK_INCOMPLETE = os.environ.get("RECHECK_INCOMPLETE", "false").lower() == "true"
+RECENT_HOURS = float(os.environ.get("RECENT_HOURS", "0"))
 CURSOR_DOC = "recheck_cursor" if RECHECK_INCOMPLETE else "translation_cursor"
 PAGE_LIMIT, MAX_CONSECUTIVE_ERRORS = 200, 5
 TR_NATIVE = {"migros", "macrocenter", "sok", "marketfiyati", "a101", "carrefoursa", "filemarket", "hakmar"}
@@ -157,8 +159,58 @@ def needs_recheck(data: Dict[str, Any], source: str) -> bool:
     cat_tr = str(data.get("category_tr") or "").strip()
     return (not cat_tr) or (bool(name) and name_tr.lower() == name.lower())
 
+def run_recent(db: firestore.Client) -> None:
+    cutoff_ms = int((time.time() - RECENT_HOURS * 3600) * 1000)
+    mode = f"gemini:{GEMINI_MODEL}" if GEMINI_API_KEY else "deep-translator:google-batched"
+    log(f"[INFO] Recent mode: db={DATABASE_ID} col={COLLECTION} mode={mode} hours={RECENT_HOURS} cutoff_ms={cutoff_ms} max_docs={MAX_DOCS or 'ALL'} dry_run={DRY_RUN}")
+    q = db.collection(COLLECTION).where(filter=FieldFilter("updatedAt", ">=", cutoff_ms))
+    if MAX_DOCS > 0:
+        q = q.limit(MAX_DOCS)
+    reads = skipped = updated = errors = consec = 0
+    native_docs, pending = [], []
+    for doc in q.stream():
+        reads += 1
+        data = doc.to_dict() or {}
+        source = str(data.get("source") or "").strip().lower()
+        name, cat = str(data.get("name") or "").strip(), str(data.get("category") or "").strip()
+        if (not name and not cat) or data.get("trTranslated") is True:
+            skipped += 1
+            continue
+        if source in TR_NATIVE:
+            native_docs.append(doc)
+            if len(native_docs) >= 350:
+                updated += commit_native(db, native_docs)
+                native_docs = []
+            continue
+        pending.append(doc)
+        if len(pending) >= BATCH_SIZE:
+            try:
+                updated += run_batch(db, pending)
+                consec = 0
+            except Exception as e:
+                errors += len(pending)
+                consec += 1
+                log(f"[ERROR] Batch ({len(pending)}): {e}")
+            pending = []
+            if consec >= MAX_CONSECUTIVE_ERRORS:
+                break
+    if native_docs:
+        updated += commit_native(db, native_docs)
+    if pending and consec < MAX_CONSECUTIVE_ERRORS:
+        try:
+            updated += run_batch(db, pending)
+        except Exception as e:
+            errors += len(pending)
+            log(f"[ERROR] Tail ({len(pending)}): {e}")
+    log(f"[DONE] mode=recent reads={reads} updated={updated} skipped={skipped} errors={errors} dry_run={DRY_RUN}")
+    if errors > 0:
+        sys.exit(1)
+
 def main() -> None:
     db = build_db()
+    if RECENT_HOURS > 0:
+        run_recent(db)
+        return
     last_id = load_cursor(db) or ""
     mode = f"gemini:{GEMINI_MODEL}" if GEMINI_API_KEY else "deep-translator:google-batched"
     log(f"[INFO] Start: db={DATABASE_ID} col={COLLECTION} mode={mode} recheck={RECHECK_INCOMPLETE} max_docs={MAX_DOCS or 'ALL'} cursor={last_id or 'START'} dry_run={DRY_RUN}")
