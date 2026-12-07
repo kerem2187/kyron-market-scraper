@@ -157,7 +157,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || 'ai-studio-android-macrocen-af822a8a-d28c-4eeb-b4fb-58fe5b42f429' }}
           FIRESTORE_COLLECTION: master_catalog
-          MAX_DOCS: "1000"
+          MAX_DOCS: "1000" 
+          RECENT_HOURS: "3"
           BATCH_SIZE: "40"
           OVERWRITE_ORIGINAL: "false"
         run: |
