@@ -18,6 +18,10 @@ on:
           - "false"
           - "true"
         default: "false"
+      recheck_incomplete:
+        description: "Aynen kalmış yabancı adları ve boş category_tr alanlarını yeniden çevir"
+        type: boolean
+        default: false
       dry_run:
         description: "Firestore'a yazmadan deneme koşusu yap"
         type: boolean
@@ -50,5 +54,6 @@ jobs:
           MAX_DOCS: ${{ inputs.max_docs }}
           BATCH_SIZE: ${{ inputs.batch_size }}
           OVERWRITE_ORIGINAL: ${{ inputs.overwrite_original }}
+          RECHECK_INCOMPLETE: ${{ inputs.recheck_incomplete }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: python scripts/translate_master_catalog.py
