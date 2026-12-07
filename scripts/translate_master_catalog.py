@@ -15,6 +15,8 @@ MAX_DOCS = int(os.environ.get("MAX_DOCS", "0"))
 DRY_RUN = os.environ.get("DRY_RUN", "false").lower() == "true"
 OVERWRITE_ORIGINAL = os.environ.get("OVERWRITE_ORIGINAL", "false").lower() == "true"
 RESET_CURSOR = os.environ.get("RESET_CURSOR", "false").lower() == "true"
+RECHECK_INCOMPLETE = os.environ.get("RECHECK_INCOMPLETE", "false").lower() == "true"
+CURSOR_DOC = "recheck_cursor" if RECHECK_INCOMPLETE else "translation_cursor"
 PAGE_LIMIT, MAX_CONSECUTIVE_ERRORS = 200, 5
 TR_NATIVE = {"migros", "macrocenter", "sok", "marketfiyati", "a101", "carrefoursa", "filemarket", "hakmar"}
 CACHE: Dict[str, str] = {}
@@ -33,18 +35,26 @@ def build_db() -> firestore.Client:
 def load_cursor(db: firestore.Client) -> Optional[str]:
     if RESET_CURSOR:
         return None
-    snap = db.collection("_meta").document("translation_cursor").get()
+    snap = db.collection("_meta").document(CURSOR_DOC).get()
     return (str((snap.to_dict() or {}).get("lastDocId") or "").strip() or None) if snap.exists else None
 
 def save_cursor(db: firestore.Client, last_id: str) -> None:
     if not DRY_RUN:
-        db.collection("_meta").document("translation_cursor").set(
+        db.collection("_meta").document(CURSOR_DOC).set(
             {"lastDocId": last_id, "updatedAt": datetime.now(timezone.utc).isoformat()}, merge=True
         )
 
 def translate_gemini(items: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
-    prompt = "Translate each grocery item's name and category into natural Turkish. Preserve brands/units. Keep Turkish or empty unchanged. Return ONLY JSON array [{id, name_tr, category_tr}].\n" + json.dumps(items, ensure_ascii=False)
+    prompt = (
+        "You are a Turkish supermarket catalog specialist. For each item (brand, name, category):\n"
+        "1. Translate `name` into natural Turkish grocery wording (`name_tr`). Keep ONLY real brand names and weights/units; "
+        "MUST translate all foreign descriptors/flavors/pack words (e.g. Maxi Formato->Büyük Boy, Classic->Klasik, Extra Virgin->Natürel Sızma, Sans Sucre->Şekersiz, Dark Chocolate->Bitter Çikolata). "
+        "If the name lacks the product type in Turkish (e.g. brand=Lavazza, name=Crema e Gusto Classico Maxi Formato), clarify naturally in Turkish (e.g. Crema e Gusto Klasik Öğütülmüş Kahve Büyük Boy).\n"
+        "2. Translate `category` into concise Turkish (`category_tr`). If `category` is empty, MUST infer the best Turkish supermarket category from brand+name (e.g. Kahve, Çikolata, Makarna, İçecek, Atıştırmalık, Süt Ürünleri, Temizlik, Kişisel Bakım).\n"
+        "Return ONLY a JSON array: [{id, name_tr, category_tr}].\n"
+        + json.dumps(items, ensure_ascii=False)
+    )
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}
     for a in range(1, 5):
         r = requests.post(url, json=body, timeout=90)
@@ -95,7 +105,11 @@ def commit_docs(db: firestore.Client, docs: List[firestore.DocumentSnapshot], tr
         if not res:
             continue
         cur: Dict[str, Any] = doc.to_dict() or {}
-        f: Dict[str, Any] = {"name_tr": res["name_tr"] or cur.get("name", ""), "category_tr": res["category_tr"] or cur.get("category", ""), "trTranslated": True, "trTranslatedAt": now_iso}
+        f: Dict[str, Any] = {
+            "name_tr": res["name_tr"] or cur.get("name", ""),
+            "category_tr": res["category_tr"] or cur.get("category_tr") or cur.get("category", ""),
+            "trTranslated": True, "trTranslatedAt": now_iso, "trQualityV2": True,
+        }
         if OVERWRITE_ORIGINAL:
             if cur.get("name") and "name_original" not in cur: f["name_original"] = cur["name"]
             if cur.get("category") and "category_original" not in cur: f["category_original"] = cur["category"]
@@ -121,15 +135,33 @@ def commit_native(db: firestore.Client, docs: List[firestore.DocumentSnapshot]) 
     return len(docs)
 
 def run_batch(db: firestore.Client, pending: List[firestore.DocumentSnapshot]) -> int:
-    payload = [{"id": d.id, "name": str((d.to_dict() or {}).get("name") or "").strip(), "category": str((d.to_dict() or {}).get("category") or "").strip()} for d in pending]
+    payload = [
+        {
+            "id": d.id,
+            "brand": str((d.to_dict() or {}).get("brand") or "").strip(),
+            "name": str((d.to_dict() or {}).get("name") or "").strip(),
+            "category": str((d.to_dict() or {}).get("category") or "").strip(),
+        }
+        for d in pending
+    ]
     res = translate_gemini(payload) if GEMINI_API_KEY else translate_fallback(payload)
     return commit_docs(db, pending, res)
+
+def needs_recheck(data: Dict[str, Any], source: str) -> bool:
+    if source in TR_NATIVE or data.get("trQualityV2") is True:
+        return False
+    if data.get("trTranslated") is not True:
+        return True
+    name = str(data.get("name") or "").strip()
+    name_tr = str(data.get("name_tr") or "").strip()
+    cat_tr = str(data.get("category_tr") or "").strip()
+    return (not cat_tr) or (bool(name) and name_tr.lower() == name.lower())
 
 def main() -> None:
     db = build_db()
     last_id = load_cursor(db) or ""
     mode = f"gemini:{GEMINI_MODEL}" if GEMINI_API_KEY else "deep-translator:google-batched"
-    log(f"[INFO] Start: db={DATABASE_ID} col={COLLECTION} mode={mode} max_docs={MAX_DOCS or 'ALL'} cursor={last_id or 'START'} dry_run={DRY_RUN}")
+    log(f"[INFO] Start: db={DATABASE_ID} col={COLLECTION} mode={mode} recheck={RECHECK_INCOMPLETE} max_docs={MAX_DOCS or 'ALL'} cursor={last_id or 'START'} dry_run={DRY_RUN}")
     col_ref = db.collection(COLLECTION)
     skipped = reads = updated = errors = consec = 0
     reached_end = False
@@ -151,19 +183,25 @@ def main() -> None:
         for doc in page:
             last_id = doc.id
             data = doc.to_dict() or {}
-            if data.get("trTranslated") is True:
-                skipped += 1
-                continue
+            source = str(data.get("source") or "").strip().lower()
             name, cat = str(data.get("name") or "").strip(), str(data.get("category") or "").strip()
             if not name and not cat:
                 skipped += 1
                 continue
-            if str(data.get("source") or "").strip().lower() in TR_NATIVE:
-                native_docs.append(doc)
-                if len(native_docs) >= 350:
-                    updated += commit_native(db, native_docs)
-                    native_docs = []
-                continue
+            if RECHECK_INCOMPLETE:
+                if not needs_recheck(data, source):
+                    skipped += 1
+                    continue
+            else:
+                if data.get("trTranslated") is True:
+                    skipped += 1
+                    continue
+                if source in TR_NATIVE:
+                    native_docs.append(doc)
+                    if len(native_docs) >= 350:
+                        updated += commit_native(db, native_docs)
+                        native_docs = []
+                    continue
             pending.append(doc)
             if len(pending) >= BATCH_SIZE:
                 try:
