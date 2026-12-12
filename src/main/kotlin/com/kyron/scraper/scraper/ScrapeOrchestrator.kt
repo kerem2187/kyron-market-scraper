@@ -18,6 +18,7 @@ class ScrapeOrchestrator(
     private val repo: FirestoreRepository,
     private val images: com.kyron.scraper.util.ProductImageVerifier = com.kyron.scraper.util.ProductImageVerifier(),
     private val deadlineMs: Long = System.currentTimeMillis() + Config.maxRunMinutes * 60_000,
+    private val onSkippedUrl: ((String) -> Unit)? = null,
 ) {
     suspend fun run(scraper: ChainScraper): ChainScrapeReport {
         val start = System.currentTimeMillis()
@@ -32,7 +33,10 @@ class ScrapeOrchestrator(
                 if (!repo.hasWriteCapacity()) throw BudgetReached("write budget reached")
                 discovered++
                 val complete = ProductQuality.normalized(raw)
-                if (complete == null) { skipped++; return@scrape }
+                if (complete == null) {
+                    raw.sourceUrl?.substringBefore('?')?.trimEnd('/')?.takeIf { it.startsWith("https://") }?.let { onSkippedUrl?.invoke(it) }
+                    skipped++; return@scrape
+            }
                 val barcode = complete.barcode!!
                 if (!seenThisRun.add(barcode)) { skipped++; return@scrape }
                 val verifiedImageUrl = complete.sourceImageUrl?.takeIf { images.verify(it) }
