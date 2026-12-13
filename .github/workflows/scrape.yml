@@ -99,6 +99,11 @@ jobs:
       ENABLED_CHAINS: ${{ matrix.source }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .cache/no_barcode_urls.txt
+          key: no-barcode-${{ matrix.source }}-${{ github.run_id }}
+          restore-keys: no-barcode-${{ matrix.source }}-
       - uses: ./.github/actions/catalog-setup
         with:
           project-id: ${{ secrets.GCP_PROJECT_ID }}
@@ -112,6 +117,8 @@ jobs:
         shell: bash
         env:
           OFF_RUNTIME_START_PAGE: ${{ github.event.inputs.off_start_page || '1' }}
+          NO_BARCODE_CACHE_FILE: .cache/no_barcode_urls.txt
+          MACROCENTER_MAX_PAGES: "10"
         run: |
           set -o pipefail
           bash .github/scripts/run-sources.sh 2>&1 | tee source-run.log
