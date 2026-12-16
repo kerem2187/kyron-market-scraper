@@ -95,6 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         source: ${{ fromJSON(needs.prepare.outputs.sources) }}
+        shard: [0, 1]
     env:
       ENABLED_CHAINS: ${{ matrix.source }}
     steps:
@@ -102,8 +103,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache/no_barcode_urls.txt
-          key: no-barcode-${{ matrix.source }}-${{ github.run_id }}
-          restore-keys: no-barcode-${{ matrix.source }}-
+          key: no-barcode-${{ matrix.source }}-s${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: |
+            no-barcode-${{ matrix.source }}-s${{ matrix.shard }}-
+            no-barcode-${{ matrix.source }}-
       - uses: ./.github/actions/catalog-setup
         with:
           project-id: ${{ secrets.GCP_PROJECT_ID }}
@@ -118,7 +121,9 @@ jobs:
         env:
           OFF_RUNTIME_START_PAGE: ${{ github.event.inputs.off_start_page || '1' }}
           NO_BARCODE_CACHE_FILE: .cache/no_barcode_urls.txt
-          MACROCENTER_MAX_PAGES: "10"
+          MACROCENTER_MAX_PAGES: "1"
+          SHARD_TOTAL: "2"
+          SHARD_INDEX: ${{ matrix.shard }}
         run: |
           set -o pipefail
           bash .github/scripts/run-sources.sh 2>&1 | tee source-run.log
