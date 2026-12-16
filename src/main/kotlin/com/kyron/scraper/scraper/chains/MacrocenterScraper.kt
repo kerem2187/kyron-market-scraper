@@ -65,11 +65,11 @@ class MacrocenterScraper(
     var raw = MacrocenterProductParser.product(data, url) ?: return null
     if (raw.barcode == null) {
       val images = (MacrocenterProductParser.labelImages(data) +
-        MacrocenterProductParser.images(data)).distinct().take(3)
+        MacrocenterProductParser.images(data)).distinct().take(2)
       for (imageUrl in images) {
         budget.checkTime()
         val bytes = try {
-          fetcher.getBytes(imageUrl, budget.timeoutMs(8_000).toInt(), attempts = 1)
+          fetcher.getBytes(imageUrl, budget.timeoutMs(5_000).toInt(), attempts = 1)
         } catch (e: Exception) {
           rethrowStop(e)
           continue
@@ -132,9 +132,12 @@ class MacrocenterScraper(
             priorityMarkers.any { marker -> url.contains(marker, ignoreCase = true) }
           }
           val expandedPriority = priority.flatMap { url ->
-            listOf(url) + (2..12).map { "$url?sayfa=$it" }
+            listOf(url) + (2..20).map { "$url?sayfa=$it" }
           }.shuffled()
-          expandedPriority + other.shuffled()
+          val expandedOther = other.flatMap { url ->
+            listOf(url) + (2..8).map { "$url?sayfa=$it" }
+        }.shuffled()
+          expandedPriority + expandedOther
         }
         val shardTotal = (System.getenv("SHARD_TOTAL")?.toIntOrNull() ?: 1).coerceAtLeast(1)
         val shardIndex = (System.getenv("SHARD_INDEX")?.toIntOrNull() ?: 0).coerceIn(0, shardTotal - 1)
@@ -145,7 +148,7 @@ class MacrocenterScraper(
         check(categories.isNotEmpty()) { "Macrocenter: no categories discovered" }
         for (category in categories) {
           budget.checkTime()
-          delay(500)
+          delay(150)
           try {
             listing.navigate(category, Page.NavigateOptions().setTimeout(budget.timeoutMs(15_000)))
             listing.waitForSelector("a[href*='-p-']",
@@ -168,7 +171,7 @@ class MacrocenterScraper(
                 .getOrNull()
               val product = if (viaRest != null) {
                 restHits++
-                delay(500)
+                delay(150)
                 viaRest
               } else {
                 delay(Config.requestDelayMs)
@@ -203,11 +206,11 @@ class MacrocenterScraper(
                   )
                   if (raw.barcode == null) {
                     val images = (MacrocenterProductParser.labelImages(data) +
-                      MacrocenterProductParser.images(data)).distinct().take(3)
+                      MacrocenterProductParser.images(data)).distinct().take(2)
                     for (imageUrl in images) {
                       budget.checkTime()
                       val bytes = try {
-                        fetcher.getBytes(imageUrl, budget.timeoutMs(8_000).toInt(), attempts = 1)
+                        fetcher.getBytes(imageUrl, budget.timeoutMs(5_000).toInt(), attempts = 1)
                       } catch (e: Exception) {
                         rethrowStop(e)
                         continue
@@ -248,7 +251,7 @@ class MacrocenterScraper(
             val advanced = try {
               listing.waitForFunction(
                 "count => document.querySelectorAll(\"a[href*='-p-']\").length > count", previous,
-                Page.WaitForFunctionOptions().setTimeout(budget.timeoutMs(5_000)),
+                Page.WaitForFunctionOptions().setTimeout(budget.timeoutMs(2_000)),
               )
               true
             } catch (e: Exception) { rethrowStop(e); false }
