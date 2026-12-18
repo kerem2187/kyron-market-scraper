@@ -19,6 +19,7 @@ class ScrapeOrchestrator(
     private val images: com.kyron.scraper.util.ProductImageVerifier = com.kyron.scraper.util.ProductImageVerifier(),
     private val deadlineMs: Long = System.currentTimeMillis() + Config.maxRunMinutes * 60_000,
     private val onSkippedUrl: ((String) -> Unit)? = null,
+    private val onKnownUrl: ((String) -> Unit)? = null,
 ) {
     suspend fun run(scraper: ChainScraper): ChainScrapeReport {
         val start = System.currentTimeMillis()
@@ -54,6 +55,7 @@ class ScrapeOrchestrator(
                         sourceUrl = raw.sourceUrl?.trim()?.takeIf { it.startsWith("https://") },
                         confidence = MergePolicy.confidenceFor(scraper.slug, true),
                     )
+                complete.sourceUrl?.substringBefore('?')?.trimEnd('/')?.takeIf { it.startsWith("https://") }?.let { onKnownUrl?.invoke(it) }
                     when (repo.upsert(product).outcome) {
                         UpsertOutcome.INSERTED -> inserted++
                         UpsertOutcome.UPDATED -> updated++
