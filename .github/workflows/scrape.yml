@@ -107,6 +107,14 @@ jobs:
           restore-keys: |
             no-barcode-${{ matrix.source }}-s${{ matrix.shard }}-
             no-barcode-${{ matrix.source }}-
+      - name: Restore/save known URLs cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/known_urls.txt
+          key: known-urls-v1-${{ matrix.source }}-s${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: |
+            known-urls-v1-${{ matrix.source }}-s${{ matrix.shard }}-
+            known-urls-v1-
       - uses: ./.github/actions/catalog-setup
         with:
           project-id: ${{ secrets.GCP_PROJECT_ID }}
@@ -121,6 +129,8 @@ jobs:
         env:
           OFF_RUNTIME_START_PAGE: ${{ github.event.inputs.off_start_page || '1' }}
           NO_BARCODE_CACHE_FILE: .cache/no_barcode_urls.txt
+          KNOWN_URLS_CACHE_FILE: .cache/known_urls.txt
+          KNOWN_URLS_MAX_AGE_HOURS: "24"
           MACROCENTER_MAX_PAGES: "1"
           SHARD_TOTAL: "2"
           SHARD_INDEX: ${{ matrix.shard }}
