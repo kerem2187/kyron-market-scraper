@@ -31,6 +31,22 @@ fun main(args: Array<String>) = runBlocking {
     }
     val newSkippedUrls = Collections.synchronizedSet(mutableSetOf<String>())
 
+val knownCacheFile = System.getenv("KNOWN_URLS_CACHE_FILE")?.trim()?.takeIf { it.isNotEmpty() }?.let { File(it) }
+val knownMaxAgeHours = System.getenv("KNOWN_URLS_MAX_AGE_HOURS")?.toLongOrNull()?.coerceAtLeast(1L) ?: 24L
+val nowEpochSec = System.currentTimeMillis() / 1000L
+var knownCacheTs = nowEpochSec
+var cachedKnownUrls: Set<String>? = null
+if (knownCacheFile != null && knownCacheFile.isFile) {
+val lines = knownCacheFile.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+val ts = lines.firstOrNull { it.startsWith("#ts=") }?.removePrefix("#ts=")?.toLongOrNull()
+val urls = lines.filter { it.startsWith("https://") }.toSet()
+if (ts != null && urls.isNotEmpty() && (nowEpochSec - ts) < knownMaxAgeHours * 3600L) {
+cachedKnownUrls = urls
+knownCacheTs = ts
+}
+}
+val newKnownUrls = Collections.synchronizedSet(mutableSetOf<String>())
+
     val firestore = FirestoreOptions.newBuilder().setProjectId(Config.projectId)
         .setDatabaseId(Config.databaseId).build().service
     firestore.use { fs ->
@@ -38,10 +54,24 @@ fun main(args: Array<String>) = runBlocking {
         try { repo.healthCheck() } catch (e: Exception) {
             log.error(e) { "Firestore health check FAILED" }; exitProcess(2)
         }
-        val orchestrator = ScrapeOrchestrator(repo, onSkippedUrl = { newSkippedUrls.add(it) })
+        val orchestrator = ScrapeOrchestrator(
+    repo,
+onSkippedUrl = { newSkippedUrls.add(it) },
+onKnownUrl = { newKnownUrls.add(it) },
+        )
+        var loadedKnownUrls: Set<String> = emptySet()
+        var refreshedFromFirestore = false
         try {
             BrowserRunner().use { browser ->
-                val knownUrls = repo.knownSourceUrls()
+                val knownUrls = if (cachedKnownUrls != null) {
+                    log.info { "Loaded knownUrls from local cache: count=${cachedKnownUrls!!.size} ageMin=${(nowEpochSec - knownCacheTs) / 60} (0 Firestore reads)" }
+                    cachedKnownUrls!!
+                } else {
+                    refreshedFromFirestore = true
+                    knownCacheTs = nowEpochSec
+                    repo.knownSourceUrls()
+                }
+                loadedKnownUrls = knownUrls
                 val allKnownUrls = knownUrls + cachedNoBarcode
                 log.info { "knownUrls=${knownUrls.size} cachedNoBarcode=${cachedNoBarcode.size} totalKnown=${allKnownUrls.size}" }
                 val managed = try { ScraperRegistry(PoliteFetcher(), browser, allKnownUrls).resolve(chains) } catch (e: Exception) {
@@ -52,7 +82,7 @@ fun main(args: Array<String>) = runBlocking {
                 reports.forEach { log.info { "SUMMARY ${it.chain}: written=${it.written} unchanged=${it.unchanged} errors=${it.errors} budget=${it.stoppedByBudget}" } }
                 val written = reports.sumOf { it.written }
                 val failed = reports.any { !it.successful }
-                log.info { "TOTAL written=$written firestoreWrites=${repo.writesUsed} newlyCachedNoBarcode=${newSkippedUrls.size}" }
+                log.info { "TOTAL written=$written firestoreWrites=${repo.writesUsed} newlyCachedNoBarcode=${newSkippedUrls.size} newlyCachedKnown=${newKnownUrls.size}" }
                 if (failed) exitProcess(1)
                 if (Config.sheetsSyncEnabled) {
                     try {
@@ -72,6 +102,14 @@ fun main(args: Array<String>) = runBlocking {
                     cacheFile.writeText(merged.joinToString("\n") + "\n")
                     log.info { "Saved no-barcode URL cache: total=${merged.size} (+${newSkippedUrls.size}) path=${cacheFile.path}" }
                 }.onFailure { log.warn { "Failed to save no-barcode URL cache: ${it.message}" } }
+            }
+            if (knownCacheFile != null && (refreshedFromFirestore || newKnownUrls.isNotEmpty())) {
+                runCatching {
+                    knownCacheFile.parentFile?.mkdirs()
+                    val merged = (loadedKnownUrls + newKnownUrls).sorted()
+                    knownCacheFile.writeText("#ts=$knownCacheTs\n" + merged.joinToString("\n") + "\n")
+                    log.info { "Saved knownUrls cache: total=${merged.size} (+${newKnownUrls.size}) path=${knownCacheFile.path}" }
+                }.onFailure { log.warn { "Failed to save knownUrls cache: ${it.message}" } }
             }
         }
     }
